@@ -10,3 +10,6 @@ __pycache__/
 
 # Local environment variables
 .env
+
+# Results from project context file
+context.txt

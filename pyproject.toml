@@ -1,7 +1,7 @@
 [project]
 name = "netzspielraum"
 version = "0.1.0"
-description = "Add your description here"
+description = "Time-resolved free connection capacity in medium-voltage grids: derive and substantiate flexible connection agreement (FCA) rules."
 readme = "README.md"
 authors = [
     { name = "Tristan Wortberg", email = "tristan.wortberg@gmail.com" }
