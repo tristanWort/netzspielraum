@@ -1,0 +1,170 @@
+"""Tests for the limit check on a two-bus network.
+
+Hand calculation
+----------------
+U1 = 20 kV (slack, 1.0 pu), 10 km line with r' = 0.2 and x' = 0.4 ohm/km,
+so R = 2 ohm, X = 4 ohm, no shunt capacitance. Load P = 5 MW, Q = 0.
+
+Approximation (longitudinal voltage drop):
+    dU = (P*R + Q*X) / U1 = (5*2 + 0) / 20 = 0.5 kV  ->  U2 = 0.975 pu
+
+Exact (U as line-to-line voltage in kV, P/Q three-phase in MW/Mvar):
+    U2^4 + (2*(P*R + Q*X) - U1^2) * U2^2 + (P^2 + Q^2) * (R^2 + X^2) = 0
+    U2^4 - 380 * U2^2 + 500 = 0
+    U2^2 = (380 + sqrt(380^2 - 4*500)) / 2 = 378.680
+    U2   = 19.4597 kV = 0.972985 pu
+
+Current and loading (max_i_ka = 0.3):
+    I = P / (sqrt(3) * U2) = 5 / (1.73205 * 19.4597) = 0.14834 kA  ->  49.45 %
+
+Feed-in of 5 MW (P = -5):
+    U2^4 - 420 * U2^2 + 500 = 0  ->  U2 = 20.4648 kV = 1.023238 pu
+    I = 0.14106 kA  ->  47.02 %
+
+Load of 5 MW + 2 Mvar inductive:
+    U2^4 - 364 * U2^2 + 580 = 0  ->  U2 = 19.0368 kV = 0.951840 pu
+
+Load at which u_min = 0.97 is reached (U2 = 19.4 kV in the equation above):
+    20*P^2 + 1505.44*P - 8897.15 = 0  ->  P = 5.507 MW
+"""
+
+import pandapower as pp
+import pytest
+
+from netzspielraum.solver import check_limits
+
+# Test values only, not grid planning criteria
+CONFIG = {"u_min_pu": 0.95, "u_max_pu": 1.05, "max_loading_percent": 100.0}
+
+
+def build_two_bus_net(load_p_mw=0.0, load_q_mvar=0.0, sgen_p_mw=0.0):
+    net = pp.create_empty_network()
+    bus_1 = pp.create_bus(net, vn_kv=20.0)
+    bus_2 = pp.create_bus(net, vn_kv=20.0)
+    pp.create_ext_grid(net, bus_1, vm_pu=1.0)
+    pp.create_line_from_parameters(
+        net,
+        bus_1,
+        bus_2,
+        length_km=10.0,
+        r_ohm_per_km=0.2,
+        x_ohm_per_km=0.4,
+        c_nf_per_km=0.0,
+        max_i_ka=0.3,
+    )
+    pp.create_load(net, bus_2, p_mw=load_p_mw, q_mvar=load_q_mvar)
+    pp.create_sgen(net, bus_2, p_mw=sgen_p_mw, q_mvar=0.0)
+    return net
+
+
+@pytest.mark.parametrize(
+    ("powers", "u_pu", "loading_percent"),
+    [
+        ({"load_p_mw": 5.0}, 0.972985, 49.45),
+        ({"sgen_p_mw": 5.0}, 1.023238, 47.02),
+    ],
+)
+def test_power_flow_matches_hand_calculation(powers, u_pu, loading_percent):
+    """Also pins the sign convention of load and sgen."""
+    net = build_two_bus_net(**powers)
+    check_limits(net, CONFIG)
+    assert net.res_bus.vm_pu.at[1] == pytest.approx(u_pu, abs=1e-5)
+    actual_percent = net.res_line.loading_percent.at[0]
+    assert actual_percent == pytest.approx(loading_percent, abs=0.02)
+
+
+def test_positive_load_q_is_inductive():
+    net = build_two_bus_net(load_p_mw=5.0, load_q_mvar=2.0)
+    check_limits(net, CONFIG)
+    assert net.res_bus.vm_pu.at[1] == pytest.approx(0.951840, abs=1e-5)
+
+
+def test_allowed_state_reports_most_utilised_element():
+    result = check_limits(build_two_bus_net(load_p_mw=5.0), CONFIG)
+    # Voltage: (1 - 0.973) / 0.05 = 0.54 > line: 0.49
+    assert result.allowed
+    assert (result.element_type, result.element_index) == ("bus", 1)
+    assert result.kind == "undervoltage"
+
+
+@pytest.mark.parametrize(
+    ("powers", "limits", "element", "kind", "value"),
+    [
+        ({"load_p_mw": 5.0}, {"u_min_pu": 0.98}, ("bus", 1), "undervoltage", 0.972985),
+        ({"sgen_p_mw": 5.0}, {"u_max_pu": 1.02}, ("bus", 1), "overvoltage", 1.023238),
+        (
+            {"load_p_mw": 5.0},
+            {"max_loading_percent": 40.0},
+            ("line", 0),
+            "overload",
+            49.45,
+        ),
+    ],
+)
+def test_violation(powers, limits, element, kind, value):
+    result = check_limits(build_two_bus_net(**powers), CONFIG | limits)
+    assert not result.allowed
+    assert (result.element_type, result.element_index) == element
+    assert result.kind == kind
+    assert result.value == pytest.approx(value, rel=5e-4)
+
+
+@pytest.mark.parametrize(("load_p_mw", "allowed"), [(5.45, True), (5.56, False)])
+def test_counter_check_around_voltage_limit(load_p_mw, allowed):
+    net = build_two_bus_net(load_p_mw=load_p_mw)
+    result = check_limits(net, CONFIG | {"u_min_pu": 0.97})
+    assert result.allowed is allowed
+
+
+def test_not_converged_is_never_allowed():
+    result = check_limits(build_two_bus_net(load_p_mw=500.0), CONFIG)
+    assert not result.allowed
+    assert result.kind == "not_converged"
+
+
+def test_unsupplied_bus_is_not_allowed():
+    net = build_two_bus_net(load_p_mw=1.0)
+    bus_3 = pp.create_bus(net, vn_kv=20.0)
+    result = check_limits(net, CONFIG)
+    assert not result.allowed
+    assert (result.element_type, result.element_index) == ("bus", bus_3)
+    assert result.kind == "no_result"
+
+
+def test_trafo_overload_is_detected():
+    net = pp.create_empty_network()
+    hv_bus = pp.create_bus(net, vn_kv=110.0)
+    lv_bus = pp.create_bus(net, vn_kv=20.0)
+    pp.create_ext_grid(net, hv_bus, vm_pu=1.0)
+    pp.create_transformer_from_parameters(
+        net,
+        hv_bus,
+        lv_bus,
+        sn_mva=10.0,
+        vn_hv_kv=110.0,
+        vn_lv_kv=20.0,
+        vkr_percent=0.5,
+        vk_percent=10.0,
+        pfe_kw=0.0,
+        i0_percent=0.0,
+    )
+    pp.create_load(net, lv_bus, p_mw=5.0, q_mvar=0.0)
+    # Rough hand estimate: 5 MW / 10 MVA = 50 %, i.e. above 40 %
+    result = check_limits(net, CONFIG | {"max_loading_percent": 40.0})
+    assert not result.allowed
+    assert (result.element_type, result.element_index) == ("trafo", 0)
+    assert result.value == pytest.approx(50.0, abs=2.0)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [{"u_min_pu": 1.0}, {"u_max_pu": 0.99}, {"max_loading_percent": 0.0}],
+)
+def test_invalid_config_raises(limits):
+    with pytest.raises(ValueError):
+        check_limits(build_two_bus_net(), CONFIG | limits)
+
+
+def test_missing_limit_raises():
+    with pytest.raises(KeyError):
+        check_limits(build_two_bus_net(), {"u_min_pu": 0.95, "u_max_pu": 1.05})
