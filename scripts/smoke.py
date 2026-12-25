@@ -6,7 +6,6 @@ the voltage magnitudes at the buses, as well as the keys of the profiles diction
 import pandapower as pp
 import simbench as sb
 
-
 net = sb.get_simbench_net("1-MV-rural--0-sw")
 profiles = sb.get_absolute_values(net, profiles_instead_of_study_cases=True)
 
