@@ -1,0 +1,12 @@
+# Virtual environment
+.venv/
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# Folder for temporary files
+.temp/
+
+# Local environment variables
+.env
