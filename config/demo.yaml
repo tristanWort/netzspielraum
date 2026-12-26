@@ -1,0 +1,13 @@
+grid_code: "1-MV-rural--0-sw"
+
+# One winter week: step 0 = 2016-01-01 00:00, 96 steps per day.
+# 960 = Monday, 2016-01-11.
+window:
+  start_step: 960
+  n_steps: 672
+
+# Placeholders, not grid planning criteria
+limits:
+  u_min_pu: 0.95
+  u_max_pu: 1.05
+  max_loading_percent: 100.0
