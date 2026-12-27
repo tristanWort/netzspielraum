@@ -31,10 +31,21 @@ Load at which u_min = 0.97 is reached (U2 = 19.4 kV in the equation above):
 import pandapower as pp
 import pytest
 
-from netzspielraum.solver import check_limits
+from netzspielraum.solver import (
+    check_against_baseline,
+    check_limits,
+    check_state,
+    solve_state,
+)
 
 # Test values only, not grid planning criteria
-CONFIG = {"u_min_pu": 0.95, "u_max_pu": 1.05, "max_loading_percent": 100.0}
+CONFIG = {
+    "u_min_pu": 0.95,
+    "u_max_pu": 1.05,
+    "max_loading_percent": 100.0,
+    "worsening_tolerance_u_pu": 1e-4,
+    "worsening_tolerance_loading_percent": 0.1,
+}
 
 
 def build_two_bus_net(load_p_mw=0.0, load_q_mvar=0.0, sgen_p_mw=0.0):
@@ -168,3 +179,111 @@ def test_invalid_config_raises(limits):
 def test_missing_limit_raises():
     with pytest.raises(KeyError):
         check_limits(build_two_bus_net(), {"u_min_pu": 0.95, "u_max_pu": 1.05})
+
+
+def add_power(net, load_p_mw=0.0, sgen_p_mw=0.0):
+    """Stand-in for the new plant: change the power at bus 2."""
+    net.load.loc[0, "p_mw"] += load_p_mw
+    net.sgen.loc[0, "p_mw"] += sgen_p_mw
+
+
+def test_solve_state_keeps_a_copy_of_the_results():
+    net = build_two_bus_net(load_p_mw=5.0)
+    state = solve_state(net)
+    add_power(net, load_p_mw=2.0)
+    solve_state(net)
+    assert state.failure is None
+    assert state.u_pu[1] == pytest.approx(0.972985, abs=1e-5)
+    assert state.loading_percent[("line", 0)] == pytest.approx(49.45, abs=0.02)
+
+
+def test_check_state_matches_check_limits():
+    net = build_two_bus_net(sgen_p_mw=5.0)
+    limits = CONFIG | {"u_max_pu": 1.02}
+    assert check_state(solve_state(net), limits) == check_limits(net, limits)
+
+
+def test_missing_branch_result_is_not_allowed(monkeypatch):
+    real_runpp = pp.runpp
+
+    def runpp_without_line_result(net):
+        real_runpp(net)
+        net.res_line.loc[0, "loading_percent"] = float("nan")
+
+    monkeypatch.setattr(pp, "runpp", runpp_without_line_result)
+    result = check_limits(build_two_bus_net(load_p_mw=1.0), CONFIG)
+    assert not result.allowed
+    assert (result.element_type, result.element_index) == ("line", 0)
+    assert result.kind == "no_result"
+
+
+# Base case with 5 MW feed-in: u = 1.023238 pu, so u_max = 1.02 is violated.
+# 0.005 MW more raise u by about 0.005 * 2 / 400 = 0.000025 pu.
+# 20 MW load turn it into 15 MW demand: u = 0.903 pu.
+@pytest.mark.parametrize(
+    ("added", "allowed", "kind"),
+    [
+        ({}, True, "ok"),
+        ({"load_p_mw": 2.0}, True, "ok"),
+        ({"sgen_p_mw": 0.005}, True, "ok"),
+        ({"sgen_p_mw": 0.1}, False, "overvoltage"),
+        ({"load_p_mw": 20.0}, False, "undervoltage"),
+    ],
+)
+def test_against_baseline_with_overvoltage(added, allowed, kind):
+    limits = CONFIG | {"u_max_pu": 1.02}
+    net = build_two_bus_net(sgen_p_mw=5.0)
+    baseline = solve_state(net)
+    add_power(net, **added)
+    result = check_against_baseline(net, baseline, limits)
+    assert result.allowed is allowed
+    assert result.kind == kind
+
+
+@pytest.mark.parametrize(
+    ("added", "allowed"), [({"sgen_p_mw": 1.0}, True), ({"load_p_mw": 1.0}, False)]
+)
+def test_against_baseline_with_overload(added, allowed):
+    limits = CONFIG | {"max_loading_percent": 40.0}
+    net = build_two_bus_net(load_p_mw=5.0)
+    baseline = solve_state(net)
+    add_power(net, **added)
+    result = check_against_baseline(net, baseline, limits)
+    assert result.allowed is allowed
+    if not allowed:
+        assert (result.element_type, result.element_index) == ("line", 0)
+        assert result.kind == "overload"
+
+
+@pytest.mark.parametrize(("load_p_mw", "allowed"), [(5.45, True), (5.56, False)])
+def test_against_clean_baseline_uses_the_limit(load_p_mw, allowed):
+    net = build_two_bus_net()
+    baseline = solve_state(net)
+    add_power(net, load_p_mw=load_p_mw)
+    result = check_against_baseline(net, baseline, CONFIG | {"u_min_pu": 0.97})
+    assert result.allowed is allowed
+
+
+def test_against_baseline_not_converged():
+    net = build_two_bus_net()
+    baseline = solve_state(net)
+    add_power(net, load_p_mw=500.0)
+    result = check_against_baseline(net, baseline, CONFIG)
+    assert not result.allowed
+    assert result.kind == "not_converged"
+
+
+def test_failed_baseline_is_never_allowed():
+    net = build_two_bus_net(load_p_mw=500.0)
+    baseline = solve_state(net)
+    add_power(net, load_p_mw=-499.0)
+    result = check_against_baseline(net, baseline, CONFIG)
+    assert not result.allowed
+    assert result.kind == "no_baseline"
+
+
+def test_negative_tolerance_raises():
+    net = build_two_bus_net()
+    limits = CONFIG | {"worsening_tolerance_u_pu": -1.0}
+    with pytest.raises(ValueError):
+        check_against_baseline(net, solve_state(net), limits)
