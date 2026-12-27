@@ -41,6 +41,7 @@ uv run pytest                              # tests
 uv run ruff check                          # linting
 uv run python scripts/base_week.py         # violations without a new plant
 uv run python scripts/run_capacity.py      # free capacity per bus
+uv run python scripts/analyze_capacity.py  # limiting elements in the results
 uv run python scripts/benchmark_solver.py  # runtime of one limit check
 ```
 
