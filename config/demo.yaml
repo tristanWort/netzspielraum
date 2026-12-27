@@ -14,3 +14,10 @@ limits:
   # Allowed worsening of a violation that exists without the new plant
   worsening_tolerance_u_pu: 1.0e-4
   worsening_tolerance_loading_percent: 0.1
+
+# Search for the free capacity of a new connection
+capacity:
+  connection_buses: [15, 69]
+  cos_phi: 1.0  # new plant, underexcited in both directions if below 1
+  p_max_mw: 20.0  # upper end of the search, results at this value are censored
+  tolerance_p_mw: 0.05
