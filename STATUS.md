@@ -8,8 +8,10 @@
 - Phase 2a, package 2: `solver.py` returns the
   full violation list, rejects non-finite limits, tolerances and results, and
   documents the check scope.
-- Phase 2a, package 3 (local verification pending): `manifest.py` provides
+- Phase 2a, package 3: `manifest.py` provides
   `baseline_id`, `run_id`, `inputs_hash` and the effective inputs.
+- Phase 2a, package 3b (local verification pending): `baseline.py` provides a
+  read-only in-memory base case cache bound to one `baseline_id`.
 
 ## Decisions
 - Restrict the check scope to MV buses via config, as a separate change before
@@ -31,7 +33,10 @@
 - `describe_limit` in `capacity.py` duplicates logic of `find_violations`.
 - The check scope includes the high-voltage bus, checked against MV limits
   (restriction decided, not implemented).
-- The manifest is not used by `run_capacity.py` yet (package 4).
+- The manifest and the cache are not used by `run_capacity.py` yet
+  (package 4). `run_capacity` in `capacity.py` needs a way to take the cached
+  state.
+- Add `baseline.py` to `BASELINE_SOURCES` before the cache is persisted.
 - `scenario_id` and `timestamp` are not part of the results yet.
 - SimBench time stamps are local time with daylight saving (gap on 27.03.2016,
   repeated hour on 30.10.2016). Use `step` as key and never derive the time of
@@ -40,4 +45,5 @@
   after the scripts are migrated (packages 4 and 5).
 
 ## Next
-- Phase 2a, package 3b: `baseline.py`, shared in-memory base case cache.
+- Phase 2a, package 4: integrate manifest and cache into
+  `scripts/run_capacity.py`, no overwriting of earlier runs.
