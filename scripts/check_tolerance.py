@@ -4,16 +4,19 @@ import pandas as pd
 
 from netzspielraum.capacity import add_connection, find_capacity, set_connection_power
 from netzspielraum.grid import apply_time_step, load_config, load_network
+from netzspielraum.runner import find_latest_run
 from netzspielraum.solver import solve_state
 
 TOLERANCE_FACTORS = (0.0, 0.5, 1.0)  # multiples of the configured tolerance
 
+run_dir = find_latest_run("results")
+print("Run:", run_dir.name)
 config = load_config("config/demo.yaml")
 cos_phi = config["capacity"]["cos_phi"]
 tolerance_u_pu = float(config["limits"]["worsening_tolerance_u_pu"])
 
 for bus in config["capacity"]["connection_buses"]:
-    table = pd.read_parquet(f"results/capacity_bus_{bus}.parquet")
+    table = pd.read_parquet(run_dir / f"capacity_bus_{bus}.parquet")
     selected = (table.direction == "export") & (table.baseline_status == "violated")
     net, profiles = load_network(config["grid_code"])
     connection = add_connection(net, bus)
@@ -49,3 +52,4 @@ for bus in config["capacity"]["connection_buses"]:
     print(f"\n=== Bus {bus} ===")
     print(checked.groupby("factor").capacity_mw.describe().round(3))
     print(checked.groupby(["factor", "limited_by"]).size())
+ 

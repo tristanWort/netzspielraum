@@ -11,7 +11,7 @@ For a clean base case both are identical, so one search per direction is enough.
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import pandapower as pp
@@ -313,12 +313,20 @@ def _build_row(
     }
 
 
-def run_capacity(net, profiles: dict, bus: int, config: Mapping) -> pd.DataFrame:
+def run_capacity(
+    net,
+    profiles: dict,
+    bus: int,
+    config: Mapping,
+    get_baseline: Callable[[int], NetState] | None = None,
+) -> pd.DataFrame:
     """Return one row per time step and direction for one connection bus.
 
     The time steps are taken from the profile index. The net is modified,
-    so load a fresh one for every connection bus. Missing values mean that
-    there is no such result, they must not be read as 0 MW.
+    so load a fresh one for every connection bus. get_baseline supplies the
+    solved base case of a step, for example from a cache. Without it, every
+    base case is solved here. Missing values mean that there is no such
+    result, they must not be read as 0 MW.
     """
     connection = add_connection(net, bus)
     cos_phi = float(config["capacity"]["cos_phi"])
@@ -328,7 +336,7 @@ def run_capacity(net, profiles: dict, bus: int, config: Mapping) -> pd.DataFrame
     for step in steps:
         apply_time_step(net, profiles, step)
         set_connection_power(net, connection, "import", 0.0, cos_phi)
-        state = solve_state(net)
+        state = solve_state(net) if get_baseline is None else get_baseline(step)
         baseline = classify_baseline(state, config["limits"])
         for direction in DIRECTIONS:
             result = find_capacity(net, connection, direction, state, config)

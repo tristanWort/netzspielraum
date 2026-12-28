@@ -316,6 +316,29 @@ def test_run_capacity_separates_violated_and_failed_base_cases():
     assert failed.relative_capacity_mw.isna().all()
 
 
+def test_run_capacity_uses_the_given_base_cases():
+    profiles = {("load", "p_mw"): pd.DataFrame({0: [0.0, 2.0]}, index=[5, 6])}
+    requested = []
+
+    def get_baseline(step):
+        requested.append(step)
+        net = build_net()
+        apply_time_step(net, profiles, step)
+        return solve_state(net)
+
+    cached = run_capacity(build_net(), profiles, 1, CONFIG, get_baseline)
+    direct = run_capacity(build_net(), profiles, 1, CONFIG)
+    assert requested == [5, 6]
+    pd.testing.assert_frame_equal(cached, direct)
+
+
+def test_run_capacity_does_not_replace_a_failed_base_case():
+    profiles = {("load", "p_mw"): pd.DataFrame({0: [0.0]})}
+    failed = solve_state(build_net(load_p_mw=500.0))
+    table = run_capacity(build_net(), profiles, 1, CONFIG, lambda step: failed)
+    assert list(table.search_status) == ["no_baseline"] * 2
+
+
 def test_run_capacity_keeps_the_legacy_columns():
     """The current scripts still read these columns."""
     profiles = {("load", "p_mw"): pd.DataFrame({0: [0.0, 500.0]})}

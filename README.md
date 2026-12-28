@@ -45,16 +45,30 @@ uv run python scripts/analyze_capacity.py  # limiting elements in the results
 uv run python scripts/benchmark_solver.py  # runtime of one limit check
 ```
 
-`run_capacity.py` writes one Parquet file per connection bus to `results/`.
+`run_capacity.py` writes every run to its own directory `results/<run_id>/`:
+
+| File | Content |
+|---|---|
+| `manifest.json` | `baseline_id`, configuration, versions, git state |
+| `capacity_bus_<bus>.parquet` | one row per time step and direction |
+| `run_summary.json` | power flows and runtime, written last |
+
+A directory without `run_summary.json` is an interrupted run. The analysis
+scripts read the newest complete run.
 
 | Column | Meaning |
 |---|---|
-| `bus`, `step`, `direction` | connection bus, time step, `import` or `export` |
-| `capacity_mw` | largest admissible additional power |
-| `base_violation` | grid already violates a limit without the new plant |
-| `limit_kind` | what limits, or `search_limit` / `no_baseline` |
-| `limit_element_type`, `limit_element_index`, `limit_value` | limiting element |
+| `run_id`, `bus`, `step`, `timestamp`, `direction` | identity; use `step` as key, time stamps are local time and repeat |
+| `baseline_status`, `baseline_*` | base case: `clean`, `violated` or `failed` |
+| `absolute_capacity_mw` | admissible from zero; empty unless the base case is clean |
+| `relative_capacity_mw` | no new and no worsened violation, depends on the tolerances |
+| `search_status` | `physical_limit`, `search_limit`, `numerical_limit` or `no_baseline` |
+| `p_last_allowed_mw`, `p_first_rejected_mw`, `rejection_kind` | tested interval |
+| `limit_*` | limiting element, value, threshold, base value, tolerance, unit |
+| `n_probes`, `n_failed_probes` | power flows of the search |
+| `capacity_mw`, `base_violation`, `limit_kind` | legacy, will be removed |
 
+Empty values mean that there is no result. Do not read them as 0 MW.
 `search_limit` means that even `p_max_mw` was admissible, so the true capacity
 is unknown.
 
@@ -122,6 +136,9 @@ src/netzspielraum/
   grid.py                   config, SimBench grid and time series
   solver.py                 power flow, limit check, baseline comparison
   capacity.py               capacity search
+  manifest.py               identity and inputs of a run
+  baseline.py               shared base case cache
+  runner.py                 complete runs and result directories
 scripts/                    smoke test, analyses, runs
 tests/                      pytest
 tools/context.py            bundle the project state into context.txt
