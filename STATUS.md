@@ -12,8 +12,10 @@
   `baseline_id`, `run_id`, `inputs_hash` and the effective inputs.
 - Phase 2a, package 3b: `baseline.py` provides a
   read-only in-memory base case cache bound to one `baseline_id`.
-- Phase 2a, package 4 (local verification pending): `runner.py` and
+- Phase 2a, package 4: `runner.py` and
   `run_capacity.py` use manifest and cache, one directory per run.
+- Phase 2a, package 5 (local verification pending): `analysis.py` checks a run
+  for consistency and evaluates all status groups and both directions.
 
 ## Decisions
 - Restrict the check scope to MV buses via config, as a separate change before
@@ -44,5 +46,5 @@
   after the scripts are migrated (packages 4 and 5).
 
 ## Next
-- Phase 2a, package 5: `scripts/analyze_capacity.py`, complete and separate
-  evaluation of all status groups and both directions.
+- Phase 2a, package 6: check of the band assumption (power raster per bus and
+  direction, counter checks).
