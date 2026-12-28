@@ -6,6 +6,7 @@ they can change without solving again. Nothing is stored on disk.
 
 import copy
 from collections.abc import Mapping
+from dataclasses import replace
 from types import MappingProxyType
 
 import pandas as pd
@@ -17,10 +18,11 @@ from netzspielraum.solver import NetState, solve_state
 
 def freeze_state(state: NetState) -> NetState:
     """Return a read-only copy of a state."""
-    return NetState(
-        MappingProxyType(dict(state.u_pu)),
-        MappingProxyType(dict(state.loading_percent)),
-        state.failure,
+    return replace(
+        state,
+        u_pu=MappingProxyType(dict(state.u_pu)),
+        loading_percent=MappingProxyType(dict(state.loading_percent)),
+        vn_kv=MappingProxyType(dict(state.vn_kv)),
     )
 
 

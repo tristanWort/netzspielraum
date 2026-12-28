@@ -421,3 +421,135 @@ def test_simbench_grid_is_fully_in_scope():
     assert len(state.u_pu) == sum(scope["bus"].values())
     branches = scope["line"] + scope["trafo"] + scope["trafo3w"]
     assert len(state.loading_percent) == branches
+
+
+# Restriction of the voltage check to selected nominal voltage levels
+MV_ONLY = CONFIG | {"u_check_vn_kv": [20.0]}
+
+
+def build_hv_mv_net(slack_u_pu=1.0, vn_hv_kv=110.0, load_p_mw=0.0):
+    """110 kV slack bus and 20 kV bus. vn_hv_kv shifts the MV voltage."""
+    net = pp.create_empty_network()
+    hv_bus = pp.create_bus(net, vn_kv=110.0)
+    mv_bus = pp.create_bus(net, vn_kv=20.0)
+    pp.create_ext_grid(net, hv_bus, vm_pu=slack_u_pu)
+    pp.create_transformer_from_parameters(
+        net,
+        hv_bus,
+        mv_bus,
+        sn_mva=10.0,
+        vn_hv_kv=vn_hv_kv,
+        vn_lv_kv=20.0,
+        vkr_percent=0.5,
+        vk_percent=10.0,
+        pfe_kw=0.0,
+        i0_percent=0.0,
+    )
+    pp.create_load(net, mv_bus, p_mw=load_p_mw, q_mvar=0.0)
+    return net
+
+
+def test_solve_state_records_nominal_voltages():
+    assert solve_state(build_hv_mv_net()).vn_kv == {0: 110.0, 1: 20.0}
+
+
+def test_violation_only_at_excluded_hv_bus_is_ignored():
+    # HV 1.08 pu, MV about 1.02 pu
+    net = build_hv_mv_net(slack_u_pu=1.08, vn_hv_kv=116.6)
+    everything = check_limits(net, CONFIG)
+    assert not everything.allowed
+    assert (everything.element_type, everything.element_index) == ("bus", 0)
+
+    result = check_limits(net, MV_ONLY)
+    assert result.allowed
+    assert result.violations == ()
+    assert (result.element_type, result.element_index) != ("bus", 0)
+
+
+def test_mv_violation_is_still_detected():
+    # HV 1.0 pu, MV about 1.07 pu
+    result = check_limits(build_hv_mv_net(vn_hv_kv=103.0), MV_ONLY)
+    assert not result.allowed
+    assert (result.element_type, result.element_index) == ("bus", 1)
+    assert result.kind == "overvoltage"
+
+
+def test_trafo_to_excluded_level_is_still_checked():
+    net = build_hv_mv_net(load_p_mw=5.0)
+    result = check_limits(net, MV_ONLY | {"max_loading_percent": 40.0})
+    assert not result.allowed
+    assert (result.element_type, result.element_index) == ("trafo", 0)
+
+
+def test_line_overload_is_still_detected_with_voltage_selection():
+    net = build_two_bus_net(load_p_mw=5.0)
+    result = check_limits(net, MV_ONLY | {"max_loading_percent": 40.0})
+    assert (result.element_type, result.kind) == ("line", "overload")
+
+
+def test_failed_power_flow_is_not_allowed_with_voltage_selection():
+    result = check_limits(build_two_bus_net(load_p_mw=500.0), MV_ONLY)
+    assert not result.allowed
+    assert result.kind == "not_converged"
+
+
+def test_missing_result_at_excluded_bus_is_still_reported():
+    net = build_two_bus_net(load_p_mw=1.0)
+    extra = pp.create_bus(net, vn_kv=110.0)  # unsupplied
+    result = check_limits(net, MV_ONLY)
+    assert not result.allowed
+    assert (result.element_index, result.kind) == (extra, "no_result")
+
+
+@pytest.mark.parametrize("levels", [[], [10.0], [20.0, 10.0]])
+def test_selection_without_matching_bus_raises(levels):
+    net = build_two_bus_net()
+    baseline = solve_state(net)
+    limits = CONFIG | {"u_check_vn_kv": levels}
+    with pytest.raises(ValueError):
+        check_state(baseline, limits)
+    with pytest.raises(ValueError):
+        check_against_baseline(net, baseline, limits)
+
+
+def test_selection_needs_the_nominal_voltage_of_every_bus():
+    with pytest.raises(ValueError):
+        check_state(NetState({1: 1.0}, {}), MV_ONLY)
+
+
+def test_baseline_comparison_uses_the_same_selection():
+    levels = {0: 110.0, 1: 20.0}
+    baseline = NetState({0: 1.0, 1: 1.0}, {}, vn_kv=levels)
+    state = NetState({0: 1.08, 1: 1.06}, {}, vn_kv=levels)
+    assert [v.element_index for v in find_violations(state, CONFIG, baseline)] == [0, 1]
+    selected = find_violations(state, MV_ONLY, baseline)
+    assert [v.element_index for v in selected] == [1]
+
+
+def test_check_against_baseline_ignores_excluded_bus():
+    # A higher slack voltage raises both buses, only the HV bus leaves the band
+    net = build_hv_mv_net(slack_u_pu=1.04, vn_hv_kv=116.6)
+    baseline = solve_state(net)
+    net.ext_grid.loc[0, "vm_pu"] = 1.08
+    assert not check_against_baseline(net, baseline, CONFIG).allowed
+    assert check_against_baseline(net, baseline, MV_ONLY).allowed
+
+
+def test_describe_scope_reports_selected_and_excluded_buses():
+    scope = describe_scope(build_hv_mv_net(), MV_ONLY)
+    assert scope["bus"] == {20.0: 1}
+    assert scope["bus_excluded"] == {110.0: 1}
+    assert scope["trafo"] == 1
+    with pytest.raises(ValueError):
+        describe_scope(build_hv_mv_net(), CONFIG | {"u_check_vn_kv": [10.0]})
+
+
+def test_simbench_voltage_selection_excludes_the_hv_bus():
+    config = load_config(CONFIG_PATH)
+    net, profiles = load_network(config["grid_code"])
+    apply_time_step(net, profiles, config["window"]["start_step"])
+    state = solve_state(net)
+    scope = describe_scope(net, config["limits"])
+    assert set(scope["bus"]) == set(config["limits"]["u_check_vn_kv"])
+    assert 110.0 in scope["bus_excluded"]
+    assert check_state(state, config["limits"]).kind != "no_result"

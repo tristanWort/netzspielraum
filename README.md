@@ -80,7 +80,7 @@ All settings are in `config/demo.yaml`.
 |---|---|
 | `grid_code` | SimBench grid, currently `1-MV-rural--0-sw` |
 | `window` | first time step and number of steps (96 per day) |
-| `limits` | voltage band, maximum loading, worsening tolerances |
+| `limits` | checked voltage levels, voltage band, maximum loading, worsening tolerances |
 | `capacity` | connection buses, cos phi, search range and accuracy |
 
 ## Method
@@ -94,7 +94,8 @@ For every connection bus, quarter hour and direction:
 4. Store the largest admissible power and the element violated at the smallest
    inadmissible trial.
 
-All bus voltages, line loadings and transformer loadings are checked. Power
+Voltages of the buses with a nominal voltage in `limits.u_check_vn_kv` and all
+line and transformer loadings are checked. Power
 flows without a result are never treated as admissible.
 
 The bisection assumes that all powers below an admissible power are admissible,

@@ -8,6 +8,9 @@ window:
 
 # Voltage limits of the SimBench MV buses, not those of a real grid operator
 limits:
+  # Nominal voltages in kV whose buses are checked against the voltage band.
+  # Line and transformer loadings are always checked.
+  u_check_vn_kv: [20.0]
   u_min_pu: 0.965
   u_max_pu: 1.055
   max_loading_percent: 100.0

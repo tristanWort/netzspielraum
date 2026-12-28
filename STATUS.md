@@ -14,12 +14,11 @@
   read-only in-memory base case cache bound to one `baseline_id`.
 - Phase 2a, package 4: `runner.py` and
   `run_capacity.py` use manifest and cache, one directory per run.
-- Phase 2a, package 5 (local verification pending): `analysis.py` checks a run
+- Phase 2a, package 5: `analysis.py` checks a run
   for consistency and evaluates all status groups and both directions.
-
-## Decisions
-- Restrict the check scope to MV buses via config, as a separate change before
-  phase 2b.
+- Phase 2a, package 5b (local verification and run comparison pending): the
+  voltage check is restricted to `limits.u_check_vn_kv`. `NetState` carries
+  the nominal voltage per bus.
 
 ## Findings (week starting 2016-01-11)
 - 34 of 672 steps have a violated base case. No absolute band exists there.
@@ -28,14 +27,18 @@
 - Relative export capacity in these steps, bus 69: mean 0 / 2.41 / 2.57 MW for
   tolerance factors 0 / 0.5 / 1.0. It depends on a non-zero tolerance.
   Diagnostic only, do not use for FCA rules.
+- Package 4 accepted: results with and without cache are equal for buses 15
+  and 69.
+- Bus 15 export is unavailable in 43 of 672 steps (34 violated base case, 9
+  clean below the search resolution of 0.05 MW). Two episodes: 12.01. about
+  04:00-07:00 and 16.01. 19:00 to 17.01. 05:00. None between 07:00 and 19:00.
+  Two nights of one winter week do not show a recurring pattern.
 
 ## Open
 - Gap check for the bisection (package 6).
 - The full violation list is available in `LimitCheck.violations`, but it is
   not written to the result files yet.
 - `describe_limit` in `capacity.py` duplicates logic of `find_violations`.
-- The check scope includes the high-voltage bus, checked against MV limits
-  (restriction decided, not implemented).
 - Add `baseline.py` to `BASELINE_SOURCES` before the cache is persisted.
 - `scenario_id` is not part of the results yet.
 - Old result files directly in `results/` are format 1 and no longer read.
@@ -46,5 +49,5 @@
   after the scripts are migrated (packages 4 and 5).
 
 ## Next
-- Phase 2a, package 6: check of the band assumption (power raster per bus and
-  direction, counter checks).
+- Compare the new reference week with run `20261228T144650Z-ebfe2370-a11a0a`.
+- Then package 6a: targeted check of the band assumption.

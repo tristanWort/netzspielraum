@@ -88,6 +88,20 @@ def test_freeze_state_protects_and_detaches_the_snapshot():
         frozen.loading_percent[("line", 0)] = 1.0
 
 
+def test_frozen_state_keeps_the_nominal_voltages():
+    frozen = freeze_state(NetState({0: 1.0}, {}, vn_kv={0: 20.0}))
+    assert frozen.vn_kv == {0: 20.0}
+    with pytest.raises(TypeError):
+        frozen.vn_kv[0] = 110.0
+
+
+def test_cached_state_supports_the_voltage_selection():
+    cache = build_cache()
+    state = cache.get(1, cache.baseline_id)
+    limits = CONFIG["limits"] | {"u_check_vn_kv": [20.0]}
+    assert check_state(state, limits) == check_state(state, CONFIG["limits"])
+
+
 def test_cache_uses_the_baseline_identity_of_its_inputs():
     expected = compute_baseline_identity(
         build_net(), build_profiles(), build_time_axis()

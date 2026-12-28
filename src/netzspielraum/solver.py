@@ -2,12 +2,13 @@
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pandapower as pp
 from pandapower.powerflow import LoadflowNotConverged
 
-# Check scope: all in-service buses (every voltage level) and these branch types
+# Check scope: in-service buses of the levels in limits["u_check_vn_kv"] (all
+# levels if not set) and all in-service branches of these types.
 BRANCH_TYPES = ("line", "trafo", "trafo3w")
 # Branch types without a loading check. A grid using them is rejected.
 UNCHECKED_BRANCH_TYPES = ("impedance",)
@@ -60,11 +61,16 @@ class LimitCheck:
 
 @dataclass(frozen=True)
 class NetState:
-    """Solved grid state. failure is set if there is no usable result."""
+    """Solved grid state. failure is set if there is no usable result.
+
+    It holds every in-service element. vn_kv is the nominal voltage per bus,
+    used to select the buses whose voltage is checked.
+    """
 
     u_pu: dict[int, float]
     loading_percent: dict[tuple[str, int], float]
     failure: LimitCheck | None = None
+    vn_kv: dict[int, float] = field(default_factory=dict)
 
 
 def _no_result(element_type: str | None, index: int | None) -> NetState:
@@ -84,12 +90,13 @@ def solve_state(net) -> NetState:
     except LoadflowNotConverged:
         return NetState({}, {}, LimitCheck(False, None, None, "not_converged", None))
 
-    u_pu = {}
+    u_pu, vn_kv = {}, {}
     for index in net.bus.index[net.bus.in_service]:
         value = float(net.res_bus.at[index, "vm_pu"])
         if not math.isfinite(value):  # e.g. unsupplied bus
             return _no_result("bus", int(index))
         u_pu[int(index)] = value
+        vn_kv[int(index)] = float(net.bus.at[index, "vn_kv"])
 
     loading_percent = {}
     for element_type in BRANCH_TYPES:
@@ -103,18 +110,53 @@ def solve_state(net) -> NetState:
                 return _no_result(element_type, int(index))
             loading_percent[(element_type, int(index))] = value
 
-    return NetState(u_pu, loading_percent)
+    return NetState(u_pu, loading_percent, vn_kv=vn_kv)
 
 
-def describe_scope(net) -> dict:
-    """Count the checked elements. Buses are grouped by nominal voltage in kV."""
-    buses = net.bus[net.bus.in_service]
-    scope = {
-        "bus": {
-            float(vn_kv): int(count)
-            for vn_kv, count in buses.vn_kv.value_counts().items()
-        }
+def _selected_levels(
+    present: set[float], limits: Mapping[str, float] | None
+) -> set[float]:
+    """Voltage levels to check. Every configured level must exist in present."""
+    configured = None if limits is None else limits.get("u_check_vn_kv")
+    if configured is None:
+        return present
+    levels = {float(vn_kv) for vn_kv in configured}
+    if not levels or not levels <= present:
+        raise ValueError(
+            f"u_check_vn_kv {sorted(levels)} does not match the in-service "
+            f"bus voltages {sorted(present)}"
+        )
+    return levels
+
+
+def _checked_voltages(state: NetState, limits: Mapping[str, float]) -> dict:
+    """Return {bus: u_pu} for the buses whose voltage is checked."""
+    if limits.get("u_check_vn_kv") is None:
+        return state.u_pu
+    if not state.u_pu.keys() <= state.vn_kv.keys():
+        raise ValueError("Nominal voltage is missing for some buses")
+    levels = _selected_levels(set(state.vn_kv.values()), limits)
+    return {
+        index: u_pu
+        for index, u_pu in state.u_pu.items()
+        if state.vn_kv[index] in levels
     }
+
+
+def describe_scope(net, limits: Mapping[str, float] | None = None) -> dict:
+    """Count the checked elements. Buses are grouped by nominal voltage in kV.
+
+    With limits, buses outside the selected levels appear in "bus_excluded".
+    """
+    buses = net.bus[net.bus.in_service]
+    counts = {
+        float(vn_kv): int(count)
+        for vn_kv, count in buses.vn_kv.value_counts().items()
+    }
+    levels = _selected_levels(set(counts), limits)
+    scope = {"bus": {k: v for k, v in counts.items() if k in levels}}
+    if limits is not None:
+        scope["bus_excluded"] = {k: v for k, v in counts.items() if k not in levels}
     for element_type in BRANCH_TYPES:
         table = net[element_type]
         scope[element_type] = 0 if table.empty else int(table.in_service.sum())
@@ -147,7 +189,7 @@ def _exceedances(state: NetState, config: Mapping[str, float]) -> dict:
     """Return {(type, index, kind): (excess, limit band, value, threshold)}."""
     u_min_pu, u_max_pu, max_loading_percent = _read_limits(config)
     found = {}
-    for index, u_pu in state.u_pu.items():
+    for index, u_pu in _checked_voltages(state, config).items():
         if u_pu > u_max_pu:
             entry = (u_pu - u_max_pu, u_max_pu - 1.0, u_pu, u_max_pu)
             found[("bus", index, "overvoltage")] = entry
@@ -219,7 +261,9 @@ def check_state(state: NetState, config: Mapping[str, float]) -> LimitCheck:
     """Check a solved state against voltage band and loading limit.
 
     config requires u_min_pu, u_max_pu and max_loading_percent.
-    There are intentionally no default values.
+    There are intentionally no default limits. u_check_vn_kv restricts the
+    voltage check to these nominal voltages. Without it, all buses are
+    checked, which is the strictest choice.
     """
     u_min_pu, u_max_pu, max_loading_percent = _read_limits(config)
     if state.failure is not None:
@@ -227,7 +271,7 @@ def check_state(state: NetState, config: Mapping[str, float]) -> LimitCheck:
 
     # Candidate: (utilisation, type, index, kind, value). Utilisation > 1 = violated.
     candidates = []
-    for index, u_pu in state.u_pu.items():
+    for index, u_pu in _checked_voltages(state, config).items():
         under = (1.0 - u_pu) / (1.0 - u_min_pu)
         over = (u_pu - 1.0) / (u_max_pu - 1.0)
         if over > under:
