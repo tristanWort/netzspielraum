@@ -28,15 +28,23 @@ Load at which u_min = 0.97 is reached (U2 = 19.4 kV in the equation above):
     20*P^2 + 1505.44*P - 8897.15 = 0  ->  P = 5.507 MW
 """
 
+from pathlib import Path
+
 import pandapower as pp
 import pytest
 
+from netzspielraum.grid import apply_time_step, load_config, load_network
 from netzspielraum.solver import (
+    NetState,
     check_against_baseline,
     check_limits,
     check_state,
+    describe_scope,
+    find_violations,
     solve_state,
 )
+
+CONFIG_PATH = Path(__file__).parents[1] / "config" / "demo.yaml"
 
 # Test values only, not grid planning criteria
 CONFIG = {
@@ -287,3 +295,129 @@ def test_negative_tolerance_raises():
     limits = CONFIG | {"worsening_tolerance_u_pu": -1.0}
     with pytest.raises(ValueError):
         check_against_baseline(net, solve_state(net), limits)
+
+
+def test_find_violations_lists_every_violation():
+    state = NetState(
+        {0: 1.0, 1: 1.07, 2: 0.93}, {("line", 0): 120.0, ("trafo", 0): 90.0}
+    )
+    found = find_violations(state, CONFIG)
+    assert [(v.element_type, v.element_index, v.kind) for v in found] == [
+        ("bus", 1, "overvoltage"),
+        ("bus", 2, "undervoltage"),
+        ("line", 0, "overload"),
+    ]
+    assert [v.value for v in found] == [1.07, 0.93, 120.0]
+    assert [v.threshold for v in found] == [1.05, 0.95, 100.0]
+    assert [v.unit for v in found] == ["u_pu", "u_pu", "loading_percent"]
+    for violation in found:
+        assert violation.base_value is None
+        assert violation.tolerance is None
+        assert not violation.admissible
+
+
+def test_find_violations_marks_tolerated_and_new_violations():
+    baseline = NetState({1: 1.06, 2: 1.04}, {("line", 0): 110.0})
+    state = NetState({1: 1.06005, 2: 1.06}, {("line", 0): 110.5})
+    tolerated, new, worsened = find_violations(state, CONFIG, baseline)
+
+    assert tolerated.admissible
+    assert (tolerated.base_value, tolerated.tolerance) == (1.06, 1e-4)
+    assert not new.admissible
+    assert (new.base_value, new.tolerance) == (1.04, None)
+    assert not worsened.admissible
+    assert (worsened.base_value, worsened.tolerance) == (110.0, 0.1)
+
+
+def test_change_from_overvoltage_to_undervoltage_is_new():
+    (violation,) = find_violations(
+        NetState({1: 0.90}, {}), CONFIG, NetState({1: 1.06}, {})
+    )
+    assert violation.kind == "undervoltage"
+    assert violation.tolerance is None
+    assert not violation.admissible
+
+
+def test_check_state_keeps_the_full_list():
+    limits = CONFIG | {"u_max_pu": 1.02, "max_loading_percent": 40.0}
+    result = check_limits(build_two_bus_net(sgen_p_mw=5.0), limits)
+    assert [v.kind for v in result.violations] == ["overvoltage", "overload"]
+
+
+def test_check_against_baseline_keeps_tolerated_violations():
+    limits = CONFIG | {"u_max_pu": 1.02}
+    net = build_two_bus_net(sgen_p_mw=5.0)
+    baseline = solve_state(net)
+    add_power(net, sgen_p_mw=0.005)
+    result = check_against_baseline(net, baseline, limits)
+    assert result.allowed
+    (violation,) = result.violations
+    assert violation.admissible
+    assert violation.base_value == pytest.approx(1.023238, abs=1e-5)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("key", list(CONFIG))
+def test_non_finite_config_value_raises(key, bad):
+    net = build_two_bus_net()
+    baseline = solve_state(net)
+    with pytest.raises(ValueError):
+        check_against_baseline(net, baseline, CONFIG | {key: bad})
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize(
+    ("table", "column", "element_type"),
+    [("res_bus", "vm_pu", "bus"), ("res_line", "loading_percent", "line")],
+)
+def test_non_finite_result_is_not_allowed(
+    monkeypatch, table, column, element_type, bad
+):
+    real_runpp = pp.runpp
+
+    def runpp_with_bad_result(net):
+        real_runpp(net)
+        net[table].loc[0, column] = bad
+
+    monkeypatch.setattr(pp, "runpp", runpp_with_bad_result)
+    result = check_limits(build_two_bus_net(load_p_mw=1.0), CONFIG)
+    assert not result.allowed
+    assert (result.element_type, result.element_index) == (element_type, 0)
+    assert result.kind == "no_result"
+
+
+def test_empty_state_is_never_allowed():
+    result = check_state(NetState({}, {}), CONFIG)
+    assert not result.allowed
+    assert result.kind == "no_result"
+
+
+def test_describe_scope_counts_in_service_elements():
+    net = build_two_bus_net()
+    assert describe_scope(net) == {
+        "bus": {20.0: 2},
+        "line": 1,
+        "trafo": 0,
+        "trafo3w": 0,
+    }
+    net.line.loc[0, "in_service"] = False
+    assert describe_scope(net)["line"] == 0
+
+
+def test_unchecked_branch_type_raises():
+    net = build_two_bus_net()
+    pp.create_impedance(net, 0, 1, rft_pu=0.01, xft_pu=0.01, sn_mva=10.0)
+    with pytest.raises(ValueError):
+        solve_state(net)
+
+
+def test_simbench_grid_is_fully_in_scope():
+    config = load_config(CONFIG_PATH)
+    net, profiles = load_network(config["grid_code"])
+    apply_time_step(net, profiles, config["window"]["start_step"])
+    state = solve_state(net)
+    scope = describe_scope(net)
+    assert state.failure is None
+    assert len(state.u_pu) == sum(scope["bus"].values())
+    branches = scope["line"] + scope["trafo"] + scope["trafo3w"]
+    assert len(state.loading_percent) == branches
