@@ -16,9 +16,12 @@
   `run_capacity.py` use manifest and cache, one directory per run.
 - Phase 2a, package 5: `analysis.py` checks a run
   for consistency and evaluates all status groups and both directions.
-- Phase 2a, package 5b (local verification and run comparison pending): the
-  voltage check is restricted to `limits.u_check_vn_kv`. `NetState` carries
-  the nominal voltage per bus.
+- Phase 2a, package 5b: the voltage check is restricted to
+  `limits.u_check_vn_kv`. `NetState` carries the nominal voltage per bus. The
+  recomputed reference week shows no differences to run
+  `20261228T144650Z-ebfe2370-a11a0a`.
+- Phase 2a, package 6a (local verification and check run pending):
+  `gapcheck.py` and `check_band.py` probe selected cases of a run.
 
 ## Findings (week starting 2016-01-11)
 - 34 of 672 steps have a violated base case. No absolute band exists there.
@@ -35,7 +38,7 @@
   Two nights of one winter week do not show a recurring pattern.
 
 ## Open
-- Gap check for the bisection (package 6).
+- Gap check for the bisection: run package 6a, then decide (package 6b).
 - The full violation list is available in `LimitCheck.violations`, but it is
   not written to the result files yet.
 - `describe_limit` in `capacity.py` duplicates logic of `find_violations`.
@@ -49,5 +52,5 @@
   after the scripts are migrated (packages 4 and 5).
 
 ## Next
-- Compare the new reference week with run `20261228T144650Z-ebfe2370-a11a0a`.
-- Then package 6a: targeted check of the band assumption.
+- Run `scripts/check_band.py` on the new reference run.
+- Then package 6b: decide on the capacity search and on exclusions.

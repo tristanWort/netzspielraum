@@ -42,6 +42,7 @@ uv run ruff check                          # linting
 uv run python scripts/base_week.py         # violations without a new plant
 uv run python scripts/run_capacity.py      # free capacity per bus
 uv run python scripts/analyze_capacity.py  # limiting elements in the results
+uv run python scripts/check_band.py        # check the band assumption
 uv run python scripts/benchmark_solver.py  # runtime of one limit check
 ```
 
@@ -52,6 +53,11 @@ uv run python scripts/benchmark_solver.py  # runtime of one limit check
 | `manifest.json` | `baseline_id`, configuration, versions, git state |
 | `capacity_bus_<bus>.parquet` | one row per time step and direction |
 | `run_summary.json` | power flows and runtime, written last |
+
+`check_band.py [run_dir]` probes selected cases of a run from 0 MW to the search
+end and writes `cases.csv`, `probes.csv`, `selection.csv` and `gapcheck.json` to
+`results/<run_id>/gapcheck/<check_id>/`. The raster is set in
+`config/gapcheck.yaml`. It is a plausibility check, not a proof.
 
 A directory without `run_summary.json` is an interrupted run. The analysis
 scripts read the newest complete run.
