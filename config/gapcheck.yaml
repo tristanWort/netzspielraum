@@ -1,0 +1,11 @@
+# Diagnostic check of the band assumption. It does not change any capacity.
+# The raster runs from 0 to capacity.p_max_mw of the checked run.
+raster_step_p_mw: 0.25
+# Finer raster between two neighbouring probes of different status
+refine_step_p_mw: 0.01
+# Cases per category, connection bus and direction
+n_per_category: 3
+# Additionally every step without usable absolute capacity (violated base case
+# or below the search resolution). Covers both documented night episodes.
+full_coverage:
+  - {bus: 15, direction: export}
