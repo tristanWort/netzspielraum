@@ -33,7 +33,7 @@
   and with a sample spread across the full-year run; no exhaustive raster is
   planned unless findings justify broader checks.
 
-## Phase 2b: agreed approach, not yet implemented
+## Phase 2b: agreed approach
 
 | Variant | External grid voltage | Power factor of existing generators |
 |---|---:|---|
@@ -69,6 +69,11 @@
   `step` values for A, B and C. If these days miss a relevant grid stress, add a
   targeted case with strong reverse flow or low voltage headroom. These are
   diagnostic cases, not independent FCA test data.
+
+Implementation state:
+- `scenarios.py` with `config/scenarios.yaml` (local verification pending). The
+  noise tolerance of 0.001 MW is an assumption.
+- Not yet wired into runs, manifest or replay scripts.
 
 ## Findings (week starting 2016-01-11)
 - 34 of 672 steps have a violated base case. No absolute band exists there.
@@ -106,14 +111,8 @@
   after the scripts are migrated (packages 4 and 5).
 
 ## Next
-1. Implement `scenarios.py`, tests first in `tests/test_scenarios.py`. Confirm
-   that A reproduces the previous reference numerically, B changes only the
-   slack voltage and C changes only the selected generators' reactive power.
-   Test sign and noise handling, exclusion of the new connection, unchanged
-   source inputs and a different `baseline_id` when the effective physical
-   inputs differ. A can reproduce the reference even if materialization changes
-   its ID. Run `uv run pytest tests/test_scenarios.py`, then `uv run pytest`
-   and `uv run ruff check` locally after implementation.
+1. Verify `scenarios.py` locally: `uv run pytest tests/test_scenarios.py`,
+   `uv run pytest`, `uv run ruff check`.
 2. In separate work packages, wire scenario provenance into runs and align the
    replay scripts before storing an official scenario comparison.
 3. Run and report base cases for A, B and C on the same reference week and

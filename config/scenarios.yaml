@@ -1,0 +1,16 @@
+# Model sensitivities, not operating recommendations or proof of capability.
+
+# Negative sgen active power down to this magnitude is treated as profile noise:
+# it counts as 0 MW for the reactive power only. Larger values are flagged.
+noise_tolerance_p_mw: 0.001
+
+scenarios:
+  A:  # reference
+    ext_grid_vm_pu: 1.025
+    sgen_cos_phi: 1.0
+  B:  # voltage sensitivity
+    ext_grid_vm_pu: 1.015
+    sgen_cos_phi: 1.0
+  C:  # reactive power sensitivity, existing generators underexcited
+    ext_grid_vm_pu: 1.025
+    sgen_cos_phi: 0.95
