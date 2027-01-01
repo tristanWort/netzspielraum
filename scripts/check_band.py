@@ -1,32 +1,36 @@
 """Probe selected cases of a run: check_band.py [RUN_DIR], default latest."""
 
-import json
 import sys
-from pathlib import Path
 
 import pandas as pd
 
 from netzspielraum.gapcheck import run_gapcheck, summarize_findings
 from netzspielraum.grid import load_config, load_network
+from netzspielraum.replay import load_run_inputs
 from netzspielraum.runner import find_latest_run
 
-settings = load_config("config/gapcheck.yaml")
-run_dir = sys.argv[1] if len(sys.argv) > 1 else find_latest_run("results")
-manifest_text = (Path(run_dir) / "manifest.json").read_text(encoding="utf-8")
-grid_code = json.loads(manifest_text)["inputs"]["config"]["grid_code"]
 
-
-def load_inputs():
+def load_inputs(grid_code):
     """Load the net with its profiles and time axis, as the capacity run does."""
     net, profiles = load_network(grid_code)
     return net, profiles, net.profiles["load"]["time"]
 
 
-out_dir = run_gapcheck(run_dir, load_inputs, settings, ".")
+settings = load_config("config/gapcheck.yaml")
+run_dir = sys.argv[1] if len(sys.argv) > 1 else find_latest_run("results")
+inputs = load_run_inputs(run_dir, load_inputs)
+scenario_id = None if inputs.scenario is None else inputs.scenario.scenario_id
+print(f"Run: {run_dir}, scenario: {scenario_id}")
+
+out_dir = run_gapcheck(
+    run_dir,
+    lambda: (inputs.net, inputs.profiles, inputs.time_axis),
+    settings,
+    ".",
+)
 cases = pd.read_csv(out_dir / "cases.csv")
 selection = pd.read_csv(out_dir / "selection.csv")
 
-print(f"Run: {run_dir}")
 print("\n=== Selected cases per category ===")
 print(
     selection.pivot(
