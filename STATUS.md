@@ -34,6 +34,15 @@
   by `compare_runs.py` (2688 rows). 672 base case power flows, 13440 search
   power flows per bus, no failed probes, no flagged sgen values in the full
   year.
+- Phase 2b: `replay.py` rebuilds configuration and effective inputs of a run
+  from its manifest and rejects a differing `baseline_id`. `check_band.py` and
+  `check_tolerance.py` use it. `check_tolerance.py` requires a run directory,
+  stores its results and aborts if factor 1.0 does not reproduce the stored
+  capacities.
+- Counter checks of run `20270101T154319Z-cf253345-3c30db` accepted: tolerance
+  check `20270101T162821Z-e7deae`, gap check `20270101T163333Z-3c1ecc` (107
+  cases, no physical or numerical gap, all interval ends reproduced, no
+  contradiction with the stored capacities).
 
 ## Decisions
 - Package 6b (run `20261228T162132Z-d41bf15d-5c368a`, gap check
@@ -88,6 +97,10 @@
 - Relative export capacity in these steps, bus 69: mean 0 / 2.41 / 2.57 MW for
   tolerance factors 0 / 0.5 / 1.0. It depends on a non-zero tolerance.
   Diagnostic only, do not use for FCA rules.
+- Limiting element at bus 69 in these 34 steps: at factor 0 the pre-existing
+  overvoltage at bus 14 (29 steps) or 15 (5 steps); at factor 1.0 a new
+  overvoltage at bus 69 (34 steps). The tolerance therefore decides whether the
+  weak coupling to buses 14 and 15 blocks any export.
 - Package 4 accepted: results with and without cache are equal for buses 15
   and 69.
 - Bus 15 has 43 of 672 steps without demonstrated positive absolute export
@@ -98,11 +111,6 @@
   Two nights of one winter week do not justify a recurring time-window rule.
 
 ## Open
-- Make `check_tolerance.py` require an explicit source run and read its inputs
-  from the manifest, not from the current `demo.yaml`. Until then do not use it
-  after scenario runs: it loads unmodified inputs without noticing.
-- Make `check_band.py` reconstruct the same effective scenario inputs and retain
-  the `baseline_id` check in `gapcheck.py`.
 - The full violation list is available in `LimitCheck.violations` but is not
   written to results yet. Save it for critical base cases and counter checks,
   not for every search probe.
@@ -119,9 +127,7 @@
   solves alone; profile before speeding up (phase 3).
 
 ## Next
-1. Align the replay scripts with scenario runs (see Open) before storing an
-   official scenario comparison.
-2. Run and report base cases for A, B and C on the same reference week and
+1. Run and report base cases for A, B and C on the same reference week and
    extreme days. Compare voltage minima and maxima, line and transformer
    loading, violation duration and severity, and failed solves. Then run the
    capacity search for A and at least one justified comparison variant at both
