@@ -10,6 +10,7 @@ step between two probes of equal status stays undetected.
 """
 
 import copy
+import itertools
 import json
 import math
 import secrets
@@ -22,7 +23,6 @@ import pandas as pd
 
 from netzspielraum.analysis import load_run
 from netzspielraum.capacity import (
-    DIRECTIONS,
     NUMERICAL_KINDS,
     add_connection,
     classify_baseline,
@@ -127,7 +127,7 @@ def probe_case(
 
     refine_mw = float(settings["refine_step_p_mw"])
     tested = sorted(probes)
-    for low, high in zip(tested, tested[1:], strict=False):
+    for low, high in itertools.pairwise(tested):
         if probes[low]["status"] == probes[high]["status"]:
             continue
         for i in range(1, math.ceil((high - low) / refine_mw)):
