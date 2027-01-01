@@ -20,8 +20,55 @@
   `limits.u_check_vn_kv`. `NetState` carries the nominal voltage per bus. The
   recomputed reference week shows no differences to run
   `20261228T144650Z-ebfe2370-a11a0a`.
-- Phase 2a, package 6a (local verification and check run pending):
-  `gapcheck.py` and `check_band.py` probe selected cases of a run.
+- Phase 2a, package 6a: `gapcheck.py` and `check_band.py` probe selected cases
+  of a run.
+- Phase 2a, package 6b: decision recorded below. Phase 2a is complete.
+
+## Decisions
+- Package 6b (run `20261228T162132Z-d41bf15d-5c368a`, gap check
+  `20261231T172120Z-86fc15`): keep bisection; no exclusions for the checked
+  run. No physical or numerical gap was observed in 107 sampled cases on a
+  0.25 MW raster. This is not a proof of monotonicity and does not establish
+  the band assumption for B or C. Repeat targeted checks on relevant variants
+  and with a sample spread across the full-year run; no exhaustive raster is
+  planned unless findings justify broader checks.
+
+## Phase 2b: agreed approach, not yet implemented
+
+| Variant | External grid voltage | Power factor of existing generators |
+|---|---:|---|
+| A (reference) | 1.025 p.u. | 1.00 |
+| B (voltage sensitivity) | 1.015 p.u. | 1.00 |
+| C (reactive power sensitivity) | 1.025 p.u. | 0.95, underexcited (absorbing reactive power) |
+
+- Keep the grid, active-power profiles, evaluation windows, voltage-check
+  scope and limits identical. B changes only the external grid voltage; C
+  changes only reactive power of the selected existing generators. These are
+  model sensitivities, not operating recommendations or proof of capability.
+- In C, apply the same power factor to all in-service existing `sgen` elements
+  with an active-power profile. Record the selected element IDs and exclude the
+  new connection. For positive feed-in, `q_mvar` is negative; for zero feed-in
+  it is zero. For small negative wind-profile noise, use zero active power
+  only to calculate reactive power; leave the active-power profile unchanged.
+  Define the noise tolerance in config and flag larger negative values.
+- Materialize the scenario before computing `baseline_id` and before slicing
+  the time window: set the external grid voltage in the effective net and put
+  generator reactive power in the full `("sgen", "q_mvar")` profile. The old
+  `sensitivity_overvoltage.py` writes reactive power after `apply_time_step()`;
+  such a late change is not captured by the current baseline hash. Use the same
+  effective inputs for base cases, capacity runs and counter checks. No cache
+  redesign is needed (`grid.py`, `manifest.py`, `baseline.py` in `context.txt`).
+- Use a readable `scenario_id`: variant name plus a short fingerprint of the
+  canonical scenario assumptions. Store the complete fingerprint and effective
+  assumptions in the manifest. `baseline_id` identifies the effective physical
+  inputs and stays the cache key together with `step`; `run_id` identifies one
+  execution. A different scenario label alone must not invalidate the cache.
+- Outside the reference week, select the entire local day containing peak
+  aggregate load and the entire local day containing peak aggregate generation.
+  Select once from the unchanged active-power profiles and reuse the exact same
+  `step` values for A, B and C. If these days miss a relevant grid stress, add a
+  targeted case with strong reverse flow or low voltage headroom. These are
+  diagnostic cases, not independent FCA test data.
 
 ## Findings (week starting 2016-01-11)
 - 34 of 672 steps have a violated base case. No absolute band exists there.
@@ -32,18 +79,25 @@
   Diagnostic only, do not use for FCA rules.
 - Package 4 accepted: results with and without cache are equal for buses 15
   and 69.
-- Bus 15 export is unavailable in 43 of 672 steps (34 violated base case, 9
-  clean below the search resolution of 0.05 MW). Two episodes: 12.01. about
+- Bus 15 has 43 of 672 steps without demonstrated positive absolute export
+  capacity: 34 with a violated base case and 9 with a clean base case but no
+  positive capacity found at 0.05 MW search resolution. This does not establish
+  exactly zero capacity for the 9 clean cases. Two episodes: 12.01. about
   04:00-07:00 and 16.01. 19:00 to 17.01. 05:00. None between 07:00 and 19:00.
-  Two nights of one winter week do not show a recurring pattern.
+  Two nights of one winter week do not justify a recurring time-window rule.
 
 ## Open
-- Gap check for the bisection: run package 6a, then decide (package 6b).
-- The full violation list is available in `LimitCheck.violations`, but it is
-  not written to the result files yet.
+- Add `scenario_id`, full scenario assumptions and fingerprint to the manifest
+  and link stored results to the scenario through `run_id`.
+- Make `check_tolerance.py` require an explicit source run and read its inputs
+  from the manifest, not from the current `demo.yaml`. Make `check_band.py`
+  reconstruct the same effective scenario inputs and retain the `baseline_id`
+  check in `gapcheck.py`.
+- The full violation list is available in `LimitCheck.violations` but is not
+  written to results yet. Save it for critical base cases and counter checks,
+  not for every search probe.
 - `describe_limit` in `capacity.py` duplicates logic of `find_violations`.
 - Add `baseline.py` to `BASELINE_SOURCES` before the cache is persisted.
-- `scenario_id` is not part of the results yet.
 - Old result files directly in `results/` are format 1 and no longer read.
 - SimBench time stamps are local time with daylight saving (gap on 27.03.2016,
   repeated hour on 30.10.2016). Use `step` as key and never derive the time of
@@ -52,5 +106,19 @@
   after the scripts are migrated (packages 4 and 5).
 
 ## Next
-- Run `scripts/check_band.py` on the new reference run.
-- Then package 6b: decide on the capacity search and on exclusions.
+1. Implement `scenarios.py`, tests first in `tests/test_scenarios.py`. Confirm
+   that A reproduces the previous reference numerically, B changes only the
+   slack voltage and C changes only the selected generators' reactive power.
+   Test sign and noise handling, exclusion of the new connection, unchanged
+   source inputs and a different `baseline_id` when the effective physical
+   inputs differ. A can reproduce the reference even if materialization changes
+   its ID. Run `uv run pytest tests/test_scenarios.py`, then `uv run pytest`
+   and `uv run ruff check` locally after implementation.
+2. In separate work packages, wire scenario provenance into runs and align the
+   replay scripts before storing an official scenario comparison.
+3. Run and report base cases for A, B and C on the same reference week and
+   extreme days. Compare voltage minima and maxima, line and transformer
+   loading, violation duration and severity, and failed solves. Then run the
+   capacity search for A and at least one justified comparison variant at both
+   buses and for both directions. Do not select the variant solely by the
+   highest capacity.
