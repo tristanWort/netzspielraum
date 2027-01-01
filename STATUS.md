@@ -23,6 +23,17 @@
 - Phase 2a, package 6a: `gapcheck.py` and `check_band.py` probe selected cases
   of a run.
 - Phase 2a, package 6b: decision recorded below. Phase 2a is complete.
+- Phase 2b: `scenarios.py` with `config/scenarios.yaml`, verified locally. The
+  noise tolerance of 0.001 MW is an assumption.
+- Phase 2b: scenarios are wired into capacity runs. `runner.py` materializes the
+  scenario before `baseline_id` and window slicing, stores it in the manifest
+  under `inputs.config.scenario` and writes `flagged_sgen.csv`.
+  `run_capacity.py` takes an optional scenario name.
+- Regression: scenario A run `20270101T154319Z-cf253345-3c30db` shows no
+  differences to run `20261228T162132Z-d41bf15d-5c368a` in the columns checked
+  by `compare_runs.py` (2688 rows). 672 base case power flows, 13440 search
+  power flows per bus, no failed probes, no flagged sgen values in the full
+  year.
 
 ## Decisions
 - Package 6b (run `20261228T162132Z-d41bf15d-5c368a`, gap check
@@ -70,11 +81,6 @@
   targeted case with strong reverse flow or low voltage headroom. These are
   diagnostic cases, not independent FCA test data.
 
-Implementation state:
-- `scenarios.py` with `config/scenarios.yaml` (local verification pending). The
-  noise tolerance of 0.001 MW is an assumption.
-- Not yet wired into runs, manifest or replay scripts.
-
 ## Findings (week starting 2016-01-11)
 - 34 of 672 steps have a violated base case. No absolute band exists there.
 - Relative export capacity in these steps, bus 15: 0 MW for tolerance factors
@@ -92,12 +98,11 @@ Implementation state:
   Two nights of one winter week do not justify a recurring time-window rule.
 
 ## Open
-- Add `scenario_id`, full scenario assumptions and fingerprint to the manifest
-  and link stored results to the scenario through `run_id`.
 - Make `check_tolerance.py` require an explicit source run and read its inputs
-  from the manifest, not from the current `demo.yaml`. Make `check_band.py`
-  reconstruct the same effective scenario inputs and retain the `baseline_id`
-  check in `gapcheck.py`.
+  from the manifest, not from the current `demo.yaml`. Until then do not use it
+  after scenario runs: it loads unmodified inputs without noticing.
+- Make `check_band.py` reconstruct the same effective scenario inputs and retain
+  the `baseline_id` check in `gapcheck.py`.
 - The full violation list is available in `LimitCheck.violations` but is not
   written to results yet. Save it for critical base cases and counter checks,
   not for every search probe.
@@ -109,13 +114,14 @@ Implementation state:
   day from `step % 96`; `calendar.py` has to handle this (phase 3).
 - Legacy columns `capacity_mw`, `base_violation`, `limit_kind` to be removed
   after the scripts are migrated (packages 4 and 5).
+- Runtime of the reference week (run `20270101T154319Z-cf253345-3c30db`):
+  bus 15 512 s, bus 69 271 s. The difference is not explained by the base case
+  solves alone; profile before speeding up (phase 3).
 
 ## Next
-1. Verify `scenarios.py` locally: `uv run pytest tests/test_scenarios.py`,
-   `uv run pytest`, `uv run ruff check`.
-2. In separate work packages, wire scenario provenance into runs and align the
-   replay scripts before storing an official scenario comparison.
-3. Run and report base cases for A, B and C on the same reference week and
+1. Align the replay scripts with scenario runs (see Open) before storing an
+   official scenario comparison.
+2. Run and report base cases for A, B and C on the same reference week and
    extreme days. Compare voltage minima and maxima, line and transformer
    loading, violation duration and severity, and failed solves. Then run the
    capacity search for A and at least one justified comparison variant at both
